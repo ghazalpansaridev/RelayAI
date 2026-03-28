@@ -4,6 +4,29 @@ const WEATHER_API_KEY = import.meta.env.VITE_OPENWEATHER_API_KEY;
 const CORS_PROXY = 'https://api.allorigins.win/raw?url=';
 
 /**
+ * Reverse-geocode coordinates using Google Geocoding API (formatted address for responders).
+ * @param {number} lat
+ * @param {number} lng
+ * @returns {Promise<{ formattedAddress: string } | null>}
+ */
+export async function reverseGeocode(lat, lng) {
+  if (!GOOGLE_API_KEY || !lat || !lng) return null;
+
+  try {
+    const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${GOOGLE_API_KEY}`;
+    const response = await fetch(CORS_PROXY + encodeURIComponent(url));
+    const data = await response.json();
+
+    if (data.results && data.results.length > 0 && data.results[0].formatted_address) {
+      return { formattedAddress: data.results[0].formatted_address };
+    }
+  } catch (error) {
+    console.error('Geocoding failed:', error);
+  }
+  return null;
+}
+
+/**
  * Fetch nearby hospitals using Google Places API
  * @param {number} lat
  * @param {number} lng
@@ -93,6 +116,26 @@ export async function getAmbulanceETA(fromLat, fromLng, toLat, toLng) {
     console.error('ETA calculation failed:', error);
   }
   return null;
+}
+
+/**
+ * Runs Places, weather, Geocoding, and Directions (ETA) in parallel for a GPS fix.
+ * Used by the client after Cloud Function inference and for direct Gemini mode.
+ * @param {number} lat
+ * @param {number} lng
+ */
+export async function fetchLocationContextData(lat, lng) {
+  const [hospital, weather, geocoded] = await Promise.all([
+    getNearbyHospitals(lat, lng),
+    getCurrentWeather(lat, lng),
+    reverseGeocode(lat, lng),
+  ]);
+  const contextData = { hospital, weather, geocoded };
+  if (hospital?.lat != null && hospital?.lng != null) {
+    const eta = await getAmbulanceETA(lat, lng, hospital.lat, hospital.lng);
+    contextData.eta = eta;
+  }
+  return contextData;
 }
 
 /**

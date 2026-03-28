@@ -1,7 +1,7 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { parseCrisisResponse } from './validator';
 import { runWithPerformanceTrace } from './firebaseClient';
-import { getNearbyHospitals, getCurrentWeather, getAmbulanceETA } from './contextEnrichment';
+import { fetchLocationContextData, getCurrentWeather } from './contextEnrichment';
 import { getSimulatedResponse } from './mockResponses';
 
 const SYSTEM_PROMPT = `You are an Emergency Response AI. You receive a multimodal feed (image frame + audio transcript) and metadata (GPS). 
@@ -66,7 +66,16 @@ export async function runCrisisInference(images, transcript, location) {
         throw new Error(`Inference failed: ${res.status} ${errText}`);
       }
       const raw = await res.json();
-      return parseCrisisResponse(raw);
+      const validated = parseCrisisResponse(raw);
+      if (raw.contextData && typeof raw.contextData === 'object') {
+        validated.contextData = { ...raw.contextData };
+        if (location?.lat != null && location?.lng != null && !validated.contextData.weather) {
+          validated.contextData.weather = await getCurrentWeather(location.lat, location.lng);
+        }
+      } else if (location?.lat != null && location?.lng != null) {
+        validated.contextData = await fetchLocationContextData(location.lat, location.lng);
+      }
+      return validated;
     }
     if (genAI) {
       return runDirectGemini(imageArray, transcript, location);
@@ -95,17 +104,8 @@ async function runDirectGemini(imageArray, transcript, location) {
   }
 
   let contextData = {};
-  if (location?.lat && location?.lng) {
-    const [hospital, weather] = await Promise.all([
-      getNearbyHospitals(location.lat, location.lng),
-      getCurrentWeather(location.lat, location.lng),
-    ]);
-    contextData = { hospital, weather };
-
-    if (hospital?.lat && hospital?.lng) {
-      const eta = await getAmbulanceETA(hospital.lat, hospital.lng, location.lat, location.lng);
-      contextData.eta = eta;
-    }
+  if (location?.lat != null && location?.lng != null) {
+    contextData = await fetchLocationContextData(location.lat, location.lng);
   }
 
   const model = genAI.getGenerativeModel({
@@ -117,6 +117,9 @@ async function runDirectGemini(imageArray, transcript, location) {
   });
 
   const contextInfo = [];
+  if (contextData.geocoded?.formattedAddress) {
+    contextInfo.push(`Approximate address (Geocoding API): ${contextData.geocoded.formattedAddress}`);
+  }
   if (contextData.hospital) {
     contextInfo.push(`Nearest Hospital: ${contextData.hospital.name} (${contextData.hospital.distance} miles away at ${contextData.hospital.address})`);
   }

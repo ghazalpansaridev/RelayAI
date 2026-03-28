@@ -173,7 +173,7 @@ export function ReviewScreen({
                 <div key={i} className="relative group rounded-lg overflow-hidden border border-gray-800">
                   <img
                     src={img}
-                    alt={`Evidence photo ${i + 1}`}
+                    alt={`Evidence capture ${i + 1}`}
                     className="w-full aspect-square object-cover"
                   />
                   <div className="absolute top-0.5 left-0.5">

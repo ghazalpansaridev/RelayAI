@@ -33,6 +33,9 @@ const MOCK_RESPONSES = {
         distance: '1.2 mi',
         trafficDelay: 30,
       },
+      geocoded: {
+        formattedAddress: '100 Peachtree St NE, Atlanta, GA 30303, USA',
+      },
     },
   },
 

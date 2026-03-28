@@ -1,11 +1,14 @@
 const { onRequest } = require('firebase-functions/v2/https');
-const { defineSecret } = require('firebase-functions/params');
+const { defineSecret, defineString } = require('firebase-functions/params');
 const express = require('express');
 const cors = require('cors');
 const admin = require('firebase-admin');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
+const { fetchMapsContext } = require('./mapsEnrichment');
 
 const geminiApiKey = defineSecret('GEMINI_API_KEY');
+/** Same key as VITE_GOOGLE_MAPS_API_KEY — server calls Maps APIs without browser CORS issues */
+const googleMapsKeyParam = defineString('GOOGLE_MAPS_API_KEY', { default: '' });
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -127,7 +130,18 @@ Analyze the provided visual frame and transcript. Identify the threat and give 3
       console.warn('Firestore log failed', e);
     }
 
-    return res.json(parsed);
+    const mapsKey = googleMapsKeyParam.value();
+    let payload = parsed;
+    if (location?.lat != null && location?.lng != null && mapsKey) {
+      try {
+        const contextData = await fetchMapsContext(location.lat, location.lng, mapsKey);
+        payload = { ...parsed, contextData };
+      } catch (enrichErr) {
+        console.warn('Maps enrichment failed', enrichErr);
+      }
+    }
+
+    return res.json(payload);
   } catch (err) {
     console.error('Gemini error', err);
     return res.status(502).json({ error: 'Inference failed' });

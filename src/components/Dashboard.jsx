@@ -75,6 +75,9 @@ export const Dashboard = memo(function Dashboard({ data, location, onReset }) {
     }
   };
 
+  const ctx = data.contextData;
+  const hasIntegrationCards = ctx && (ctx.hospital || ctx.weather || ctx.eta);
+
   const summaryLines = [
     `Threat: ${threat}`,
     `Responder: ${responder}`,
@@ -106,11 +109,16 @@ export const Dashboard = memo(function Dashboard({ data, location, onReset }) {
       {location?.lat != null && location?.lng != null && (
         <section className="mb-4" aria-label="Approximate incident location">
           <h2 className="text-xs uppercase tracking-widest text-gray-500 mb-1">Location</h2>
+          {data.contextData?.geocoded?.formattedAddress && (
+            <p className="text-sm text-gray-300 font-medium mb-2 max-w-xl" data-testid="geocoded-address">
+              {sanitizePlainText(data.contextData.geocoded.formattedAddress)}
+            </p>
+          )}
           <MapView lat={location.lat} lng={location.lng} label="Incident location" />
         </section>
       )}
 
-      {data.contextData && (
+      {hasIntegrationCards && (
         <section className="mb-6 space-y-3" aria-label="Real-time system integration">
           {data.contextData.hospital && (
             <motion.div
@@ -178,7 +186,7 @@ export const Dashboard = memo(function Dashboard({ data, location, onReset }) {
               </h3>
               <p className="text-3xl font-black">{data.contextData.eta.duration}</p>
               <p className="text-sm text-gray-300 mt-1">{data.contextData.eta.distance}</p>
-              {data.contextData.eta.trafficDelay > 60 && (
+              {(data.contextData.eta.trafficDelay ?? 0) > 60 && (
                 <p className="text-sm text-red-400 mt-2 font-medium">
                   ⚠️ Heavy traffic detected - {Math.round(data.contextData.eta.trafficDelay / 60)} min
                   delay
