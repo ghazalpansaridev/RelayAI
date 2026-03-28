@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /crisisLogs/{document=**} {
+      allow create: if request.resource.data.source == 'relayai-web';
+      allow read, update, delete: if false;
+    }
+  }
+}

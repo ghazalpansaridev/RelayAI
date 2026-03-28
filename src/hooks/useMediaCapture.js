@@ -1,104 +1,159 @@
 import { useState, useRef, useCallback } from 'react';
 
+/**
+ * Camera + speech + optional GPS capture for crisis flow.
+ * Supports taking snapshots without killing the stream so users can add more evidence.
+ */
 export function useMediaCapture() {
   const [stream, setStream] = useState(null);
-  const [transcript, setTranscript] = useState("");
+  const [transcript, setTranscript] = useState('');
   const [location, setLocation] = useState(null);
   const videoRef = useRef(null);
   const recognitionRef = useRef(null);
+  const transcriptRef = useRef('');
+  const locationRef = useRef(null);
+  const streamRef = useRef(null);
+
+  const getImageSettings = useCallback(() => {
+    const conn =
+      typeof navigator !== 'undefined' && navigator.connection
+        ? navigator.connection
+        : null;
+    const effectiveType = conn?.effectiveType || '4g';
+    const jpegQuality = effectiveType === 'slow-2g' || effectiveType === '2g' ? 0.5 : 0.7;
+    const targetWidth = effectiveType === 'slow-2g' || effectiveType === '2g' ? 240 : 480;
+    return { jpegQuality, targetWidth };
+  }, []);
 
   const startCapture = useCallback(async () => {
-    setTranscript("");
+    setTranscript('');
+    transcriptRef.current = '';
     try {
-      // 1. Get Video/Audio Stream
-      const userStream = await navigator.mediaDevices.getUserMedia({ 
-        video: { facingMode: "environment" }, 
-        audio: true 
+      const userStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+        audio: true,
       });
+      streamRef.current = userStream;
       setStream(userStream);
       if (videoRef.current) {
         videoRef.current.srcObject = userStream;
       }
 
-      // 2. Start Speech Recognition
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (SpeechRecognition) {
         const recognition = new SpeechRecognition();
         recognition.continuous = true;
         recognition.interimResults = true;
         recognition.onresult = (event) => {
-          let currentTranscript = "";
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            currentTranscript += event.results[i][0].transcript;
+          let confirmed = '';
+          let pending = '';
+          for (let i = 0; i < event.results.length; i++) {
+            const text = event.results[i][0].transcript;
+            if (event.results[i].isFinal) {
+              confirmed += text;
+            } else {
+              pending += text;
+            }
           }
-          setTranscript((prev) => prev + " " + currentTranscript);
+          const combined = `${confirmed} ${pending}`.trim();
+          if (combined) {
+            transcriptRef.current = combined;
+            setTranscript(combined);
+          }
+        };
+        recognition.onerror = (event) => {
+          console.warn('[RelayAI] SpeechRecognition error:', event.error, event.message);
+        };
+        recognition.onend = () => {
+          console.log('[RelayAI] SpeechRecognition ended. Transcript so far:', JSON.stringify(transcriptRef.current));
         };
         recognition.start();
         recognitionRef.current = recognition;
       }
 
-      // 3. Get GPS Location
-      if ("geolocation" in navigator) {
+      if ('geolocation' in navigator) {
         navigator.geolocation.getCurrentPosition(
-          (pos) => setLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-          (err) => console.warn("GPS Denied", err),
+          (pos) => {
+            const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+            locationRef.current = loc;
+            setLocation(loc);
+          },
+          (err) => console.warn('GPS Denied', err),
           { timeout: 3000 }
         );
       }
-
     } catch (err) {
-      console.error("Capture Error:", err);
+      console.error('Capture Error:', err);
     }
   }, []);
 
+  const takeSnapshot = useCallback(() => {
+    if (!videoRef.current || videoRef.current.videoWidth === 0) return null;
+    const { jpegQuality, targetWidth } = getImageSettings();
+    const canvas = document.createElement('canvas');
+    const scale = targetWidth / videoRef.current.videoWidth;
+    canvas.width = targetWidth;
+    canvas.height = videoRef.current.videoHeight * scale;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', jpegQuality);
+  }, [getImageSettings]);
+
   const getSnapshotAndStop = useCallback(() => {
-    let base64Image = null;
+    const base64Image = takeSnapshot();
+    const finalTranscript = transcriptRef.current.trim();
+    const loc = locationRef.current;
 
-    if (videoRef.current && videoRef.current.videoWidth > 0) {
-      const canvas = document.createElement("canvas");
-      // Scale down for speed (320px width)
-      const scaleCanvas = 320 / videoRef.current.videoWidth;
-      canvas.width = 320;
-      canvas.height = videoRef.current.videoHeight * scaleCanvas;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-      // High compression JPEG
-      base64Image = canvas.toDataURL("image/jpeg", 0.7);
-    }
-
-    // Process transcript before stopping
-    const finalTranscript = transcript.trim();
-
-    // Stop streams
-    if (stream) {
-      stream.getTracks().forEach(track => track.stop());
+    const s = streamRef.current;
+    if (s) {
+      s.getTracks().forEach((track) => track.stop());
     }
     if (recognitionRef.current) {
       recognitionRef.current.stop();
     }
+    streamRef.current = null;
     setStream(null);
 
-    return { base64Image, transcript: finalTranscript, location };
-  }, [stream, transcript, location]);
+    return { base64Image, transcript: finalTranscript, location: loc };
+  }, [takeSnapshot]);
+
+  const stopStream = useCallback(() => {
+    const s = streamRef.current;
+    if (s) {
+      s.getTracks().forEach((track) => track.stop());
+    }
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+    }
+    streamRef.current = null;
+    setStream(null);
+  }, []);
+
+  const getTranscriptAndLocation = useCallback(() => {
+    return {
+      transcript: transcriptRef.current.trim(),
+      location: locationRef.current,
+    };
+  }, []);
 
   const cancelCapture = useCallback(() => {
-    if (stream) {
-      stream.getTracks().forEach(track => track.stop());
-    }
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-    }
-    setStream(null);
-    setTranscript("");
+    stopStream();
+    locationRef.current = null;
+    transcriptRef.current = '';
+    setTranscript('');
     setLocation(null);
-  }, [stream]);
+  }, [stopStream]);
 
   return {
     stream,
     videoRef,
     transcript,
+    location,
     startCapture,
+    takeSnapshot,
     getSnapshotAndStop,
-    cancelCapture
+    getTranscriptAndLocation,
+    stopStream,
+    cancelCapture,
   };
 }

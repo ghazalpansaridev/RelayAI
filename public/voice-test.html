@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voice Input Test — RelayAI</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2rem 1rem;
+    }
+    h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
+    .subtitle { color: #94a3b8; margin-bottom: 1.5rem; font-size: 0.9rem; text-align: center; }
+    #status {
+      padding: 0.5rem 1rem;
+      border-radius: 8px;
+      margin-bottom: 1rem;
+      font-weight: 600;
+      font-size: 0.85rem;
+    }
+    .status-idle { background: #1e293b; color: #94a3b8; }
+    .status-listening { background: #14532d; color: #4ade80; }
+    .status-error { background: #7f1d1d; color: #fca5a5; }
+    .status-stopped { background: #78350f; color: #fbbf24; }
+
+    #mic-btn {
+      width: 100px; height: 100px;
+      border-radius: 50%;
+      border: 3px solid #334155;
+      background: #1e293b;
+      color: #e2e8f0;
+      font-size: 2.5rem;
+      cursor: pointer;
+      transition: all 0.2s;
+      margin-bottom: 1rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #mic-btn:hover { border-color: #60a5fa; }
+    #mic-btn.active {
+      border-color: #ef4444;
+      background: #450a0a;
+      animation: pulse 1.5s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.4); }
+      50% { box-shadow: 0 0 0 15px rgba(239,68,68,0); }
+    }
+
+    /* ---- audio level meter ---- */
+    .meter-section {
+      width: 100%; max-width: 600px;
+      margin-bottom: 1rem;
+    }
+    .meter-label {
+      font-size: 0.7rem; text-transform: uppercase;
+      letter-spacing: 0.1em; color: #64748b;
+      margin-bottom: 0.4rem;
+    }
+    .meter-bar-bg {
+      width: 100%; height: 24px;
+      background: #1e293b;
+      border-radius: 12px;
+      overflow: hidden;
+      position: relative;
+      border: 1px solid #334155;
+    }
+    #meter-fill {
+      height: 100%; width: 0%;
+      background: linear-gradient(90deg, #22c55e, #eab308, #ef4444);
+      border-radius: 12px;
+      transition: width 50ms linear;
+    }
+    #meter-db {
+      position: absolute; right: 8px; top: 50%;
+      transform: translateY(-50%);
+      font-size: 0.7rem; font-weight: 700;
+      color: #e2e8f0;
+      text-shadow: 0 0 4px rgba(0,0,0,0.8);
+    }
+    #meter-verdict {
+      font-size: 0.8rem; margin-top: 0.4rem;
+      font-weight: 600; min-height: 1.2em;
+    }
+
+    .section { width: 100%; max-width: 600px; margin-bottom: 0.75rem; }
+    .box {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 0.8rem 1rem;
+    }
+    .box h3 {
+      font-size: 0.7rem; text-transform: uppercase;
+      letter-spacing: 0.1em; color: #64748b;
+      margin-bottom: 0.4rem;
+    }
+    #final-text { color: #e2e8f0; min-height: 1.4em; line-height: 1.5; }
+    #interim-text { color: #60a5fa; font-style: italic; min-height: 1.4em; line-height: 1.5; }
+    #full-transcript { color: #cbd5e1; min-height: 2em; line-height: 1.5; white-space: pre-wrap; }
+
+    .log-box {
+      width: 100%; max-width: 600px;
+      background: #0c0a09;
+      border: 1px solid #292524;
+      border-radius: 12px;
+      padding: 0.8rem;
+      font-family: 'Menlo','Consolas', monospace;
+      font-size: 0.7rem;
+      color: #a8a29e;
+      max-height: 250px;
+      overflow-y: auto;
+    }
+    .log-entry { margin-bottom: 0.2rem; }
+    .log-entry .ts { color: #57534e; }
+    .log-entry.error { color: #fca5a5; }
+    .log-entry.success { color: #4ade80; }
+    .log-entry.info { color: #60a5fa; }
+    .log-entry.warn { color: #fbbf24; }
+
+    .checks {
+      width: 100%; max-width: 600px;
+      display: grid; grid-template-columns: 1fr 1fr;
+      gap: 0.5rem; margin-bottom: 1rem;
+    }
+    .check {
+      background: #1e293b; border-radius: 8px;
+      padding: 0.5rem 0.7rem; font-size: 0.78rem;
+      display: flex; align-items: center; gap: 0.4rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>Voice Input Test</h1>
+  <p class="subtitle">Tests mic hardware + Web Speech API separately.<br/>Speak loudly and clearly after pressing the mic.</p>
+
+  <div id="diagnosis" style="display:none; width:100%; max-width:600px; margin-bottom:1rem; padding:1rem; border-radius:12px; background:#7f1d1d; border:1px solid #ef4444;"></div>
+
+  <div class="checks" id="checks"></div>
+  <div id="status" class="status-idle">Ready — tap the mic to start</div>
+  <button id="mic-btn">🎙️</button>
+
+  <!-- Real-time audio level -->
+  <div class="meter-section">
+    <div class="meter-label">Microphone Audio Level (real-time)</div>
+    <div class="meter-bar-bg">
+      <div id="meter-fill"></div>
+      <div id="meter-db">— dB</div>
+    </div>
+    <div id="meter-verdict"></div>
+  </div>
+
+  <div class="section"><div class="box">
+    <h3>Final (confirmed words)</h3>
+    <div id="final-text">—</div>
+  </div></div>
+  <div class="section"><div class="box">
+    <h3>Interim (live partial)</h3>
+    <div id="interim-text">—</div>
+  </div></div>
+  <div class="section"><div class="box">
+    <h3>Full Transcript</h3>
+    <div id="full-transcript">—</div>
+  </div></div>
+
+  <div class="log-box" id="log"></div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const micBtn = $('mic-btn');
+    const statusEl = $('status');
+    const finalEl = $('final-text');
+    const interimEl = $('interim-text');
+    const fullEl = $('full-transcript');
+    const logEl = $('log');
+    const checksEl = $('checks');
+    const meterFill = $('meter-fill');
+    const meterDb = $('meter-db');
+    const meterVerdict = $('meter-verdict');
+
+    let recognition = null;
+    let isListening = false;
+    let accumulatedFinal = '';
+    let audioCtx = null;
+    let analyser = null;
+    let micStream = null;
+    let meterRaf = null;
+
+    function log(msg, type = '') {
+      const ts = new Date().toLocaleTimeString('en-US', { hour12: false, fractionalSecondDigits: 1 });
+      const entry = document.createElement('div');
+      entry.className = `log-entry ${type}`;
+      entry.innerHTML = `<span class="ts">[${ts}]</span> ${msg}`;
+      logEl.prepend(entry);
+      console.log(`[${type || 'log'}] ${msg}`);
+    }
+
+    function setStatus(text, cls) {
+      statusEl.textContent = text;
+      statusEl.className = cls;
+    }
+
+    // ── capability checks ──
+    const capChecks = [
+      { label: 'SpeechRecognition API', test: () => !!(window.SpeechRecognition || window.webkitSpeechRecognition) },
+      { label: 'getUserMedia', test: () => !!(navigator.mediaDevices?.getUserMedia) },
+      { label: 'AudioContext (Web Audio)', test: () => !!(window.AudioContext || window.webkitAudioContext) },
+      { label: 'Secure context (HTTPS/localhost)', test: () => window.isSecureContext },
+      { label: 'Browser online', test: () => navigator.onLine },
+      { label: 'Browser', test: () => true, value: () => navigator.userAgent.slice(0, 80) },
+    ];
+
+    capChecks.forEach(({ label, test, value }) => {
+      const ok = test();
+      const div = document.createElement('div');
+      div.className = 'check';
+      const extra = value ? `: ${value()}` : '';
+      div.innerHTML = `<span>${ok ? '✅' : '❌'}</span> ${label}${extra ? `<br><small style="color:#64748b">${extra}</small>` : ''}`;
+      checksEl.appendChild(div);
+      log(`${label}: ${ok ? 'OK' : 'MISSING'}${extra}`, ok ? 'success' : 'error');
+    });
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setStatus('SpeechRecognition not supported — try Chrome', 'status-error');
+      micBtn.disabled = true;
+    }
+
+    // ── audio level meter via Web Audio API ──
+    function startAudioMeter(stream) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AudioCtx();
+      const source = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.4;
+      source.connect(analyser);
+
+      const dataArray = new Uint8Array(analyser.fftSize);
+      let peakSeen = 0;
+      let speechDetectedByMeter = false;
+
+      function tick() {
+        analyser.getByteTimeDomainData(dataArray);
+        let sum = 0;
+        for (let i = 0; i < dataArray.length; i++) {
+          const v = (dataArray[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / dataArray.length);
+        const db = rms > 0 ? 20 * Math.log10(rms) : -100;
+        const pct = Math.min(100, Math.max(0, (db + 60) * (100 / 50)));
+
+        meterFill.style.width = pct + '%';
+        meterDb.textContent = db > -100 ? db.toFixed(1) + ' dB' : '—';
+
+        if (rms > peakSeen) peakSeen = rms;
+
+        if (pct > 15 && !speechDetectedByMeter) {
+          speechDetectedByMeter = true;
+          log(`Audio meter: sound detected (${db.toFixed(1)} dB) — mic is alive!`, 'success');
+          meterVerdict.textContent = '✅ Mic is picking up sound';
+          meterVerdict.style.color = '#4ade80';
+        }
+        if (pct < 3) {
+          meterVerdict.textContent = '⚠️ Very quiet — speak louder or check mic input';
+          meterVerdict.style.color = '#fbbf24';
+        } else if (pct >= 3 && pct < 15) {
+          meterVerdict.textContent = '🔈 Low audio — try speaking louder';
+          meterVerdict.style.color = '#fbbf24';
+        } else if (pct >= 15) {
+          meterVerdict.textContent = '✅ Good audio level';
+          meterVerdict.style.color = '#4ade80';
+        }
+
+        meterRaf = requestAnimationFrame(tick);
+      }
+      tick();
+      log('Audio level meter started via Web Audio API', 'success');
+    }
+
+    function stopAudioMeter() {
+      if (meterRaf) cancelAnimationFrame(meterRaf);
+      if (audioCtx) { audioCtx.close(); audioCtx = null; }
+      meterFill.style.width = '0%';
+      meterDb.textContent = '— dB';
+    }
+
+    // ── speech recognition ──
+    let restartCount = 0;
+
+    function startListening() {
+      if (!SpeechRecognition) return;
+
+      accumulatedFinal = '';
+      restartCount = 0;
+      finalEl.textContent = '—';
+      interimEl.textContent = '—';
+      fullEl.textContent = '—';
+
+      recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'en-US';
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        log('recognition.onstart — engine is listening', 'success');
+        setStatus('🔴 Listening… speak now!', 'status-listening');
+        micBtn.classList.add('active');
+        isListening = true;
+      };
+
+      recognition.onresult = (event) => {
+        let finalText = '';
+        let interimText = '';
+        for (let i = 0; i < event.results.length; i++) {
+          const r = event.results[i];
+          const txt = r[0].transcript;
+          const conf = (r[0].confidence * 100).toFixed(1);
+          if (r.isFinal) {
+            finalText += txt;
+            log(`✅ FINAL [${conf}%]: "${txt}"`, 'success');
+          } else {
+            interimText += txt;
+            log(`… interim: "${txt}"`, 'info');
+          }
+        }
+        if (finalText) {
+          accumulatedFinal += finalText;
+          finalEl.textContent = accumulatedFinal;
+        }
+        interimEl.textContent = interimText || '—';
+        fullEl.textContent = (accumulatedFinal + ' ' + interimText).trim() || '—';
+      };
+
+      recognition.onerror = (event) => {
+        log(`⚠ recognition.onerror: type="${event.error}" msg="${event.message || 'none'}"`, 'error');
+        if (event.error === 'not-allowed') {
+          setStatus('❌ Microphone access denied by browser', 'status-error');
+          isListening = false;
+        } else if (event.error === 'no-speech') {
+          log('No speech heard — recognition will auto-restart', 'warn');
+        } else if (event.error === 'network') {
+          log('Network error — Speech API needs internet (sends audio to Google servers)', 'error');
+        } else if (event.error === 'aborted') {
+          log('Recognition aborted (another instance running? or page lost focus?)', 'warn');
+        }
+      };
+
+      recognition.onend = () => {
+        log(`recognition.onend (restart #${restartCount})`, 'info');
+        if (isListening) {
+          restartCount++;
+          if (restartCount > 50) {
+            log('Too many restarts — stopping', 'error');
+            stopAll();
+            return;
+          }
+          setTimeout(() => {
+            if (!isListening) return;
+            try {
+              recognition.start();
+              log(`Restarted recognition (attempt #${restartCount})`, 'info');
+            } catch (e) {
+              log(`Restart failed: ${e.message}`, 'error');
+            }
+          }, 200);
+        } else {
+          micBtn.classList.remove('active');
+          setStatus('Stopped', 'status-stopped');
+        }
+      };
+
+      recognition.onspeechstart = () => log('🗣️ onspeechstart — browser detected speech', 'success');
+      recognition.onspeechend = () => log('onspeechend — speech ended', 'info');
+      recognition.onaudiostart = () => log('onaudiostart — audio pipe opened', 'info');
+      recognition.onaudioend = () => log('onaudioend — audio pipe closed', 'info');
+      recognition.onsoundstart = () => log('onsoundstart — sound detected', 'info');
+      recognition.onsoundend = () => log('onsoundend — sound stopped', 'info');
+
+      try {
+        recognition.start();
+        log('recognition.start() called — waiting for onstart...', 'info');
+      } catch (err) {
+        log(`Failed to start recognition: ${err.message}`, 'error');
+      }
+    }
+
+    function stopAll() {
+      isListening = false;
+      if (recognition) {
+        try { recognition.stop(); } catch (_) {}
+        recognition = null;
+      }
+      if (micStream) {
+        micStream.getTracks().forEach(t => t.stop());
+        micStream = null;
+      }
+      stopAudioMeter();
+      micBtn.classList.remove('active');
+      setStatus('Stopped — check results above', 'status-stopped');
+      log('All stopped', 'info');
+    }
+
+    micBtn.addEventListener('click', async () => {
+      if (isListening) {
+        stopAll();
+        return;
+      }
+
+      // Step 1: get mic stream for audio meter
+      try {
+        log('Requesting mic permission...', 'info');
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        log(`Mic stream obtained — tracks: ${micStream.getAudioTracks().map(t => t.label).join(', ')}`, 'success');
+        startAudioMeter(micStream);
+      } catch (err) {
+        log(`Mic permission DENIED: ${err.name} — ${err.message}`, 'error');
+        setStatus(`Mic denied: ${err.message}`, 'status-error');
+        return;
+      }
+
+      // Step 2: start speech recognition
+      startListening();
+    });
+
+    log(`Voice test loaded — ${new Date().toLocaleString()}`, 'info');
+    log(`User-Agent: ${navigator.userAgent.slice(0, 100)}`, 'info');
+  </script>
+</body>
+</html>
